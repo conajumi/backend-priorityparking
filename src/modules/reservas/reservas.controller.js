@@ -1,6 +1,22 @@
 const reservasService = require('./reservas.service');
 const prisma = require('../../config/prisma');
 
+function sanitizarMensajeError(error, mensajePorDefecto) {
+    const msg = String(error?.message || '');
+    if (
+        error?.code === 'P2002' ||
+        error?.code === '23505' ||
+        msg.includes('Unique constraint') ||
+        msg.includes('unique_reserva_por_dia_alumno')
+    ) {
+        return 'Ya cuentas con una reserva registrada para la fecha seleccionada.';
+    }
+    if (msg.includes('prisma.') || msg.includes('Invalid `')) {
+        return mensajePorDefecto;
+    }
+    return msg || mensajePorDefecto;
+}
+
 async function registrarIngresoVehiculo(req, res) {
     const codigoAlumnoLimpio = req.body.codigo_alumno || req.body.codigoAlumno;
 
@@ -37,7 +53,7 @@ async function registrarSalidaVehiculo(req, res) {
         });
     } catch (error) {
         console.error('[Reservas Controller Error - Salida]:', error.message);
-        return res.status(400).json({ error: error.message || 'Fallo interno al procesar la salida vehicular.' });
+        return res.status(400).json({ error: sanitizarMensajeError(error, 'Fallo interno al procesar la salida vehicular.') });
     }
 }
 
@@ -68,7 +84,7 @@ async function penalizarReservaGarita(req, res) {
         });
     } catch (error) {
         console.error('[Garita Penalización Error]:', error.message);
-        return res.status(400).json({ error: error.message || 'No se pudo registrar la penalización.' });
+        return res.status(400).json({ error: sanitizarMensajeError(error, 'No se pudo registrar la penalización.') });
     }
 }
 
@@ -97,10 +113,9 @@ async function crearReservaAlumno(req, res) {
         });
     } catch (error) {
         console.error('[Reservas Controller Error]:', error.message);
-        if (error.message.includes('unique_reserva_por_dia_alumno') || error.code === '23505') {
-            return res.status(400).json({ error: `Ya cuentas con una reserva registrada para el día ${fecha_reserva}.` });
-        }
-        return res.status(400).json({ error: error.message || 'Fallo interno al procesar la reserva.' });
+        return res.status(400).json({
+            error: sanitizarMensajeError(error, `No se pudo registrar la reserva para el día ${fecha_reserva}.`)
+        });
     }
 }
 
@@ -122,7 +137,7 @@ async function cancelarReservaAlumno(req, res) {
         });
     } catch (error) {
         console.error('[Cancelación Controller Error]:', error.message);
-        return res.status(400).json({ error: error.message || 'Fallo interno al procesar la cancelación.' });
+        return res.status(400).json({ error: sanitizarMensajeError(error, 'Fallo interno al procesar la cancelación.') });
     }
 }
 
