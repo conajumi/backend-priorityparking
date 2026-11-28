@@ -152,11 +152,15 @@ async function listarMisReservas(req, res) {
         const codigoAlumno = String(codigoParam).trim().toUpperCase();
         const ahora = new Date();
 
-        const [reservas, penalizaciones] = await Promise.all([
+        const [reservas, penalizaciones, estudiante] = await Promise.all([
             reservasService.obtenerReservasPorAlumno(codigoAlumno),
             prisma.historialPenalizacion.findMany({
                 where: { codigoAlumno },
                 orderBy: { fechaInicio: 'desc' }
+            }),
+            prisma.estudianteHabilitado.findUnique({
+                where: { codigoAlumno },
+                select: { nombreCompleto: true }
             })
         ]);
 
@@ -181,6 +185,7 @@ async function listarMisReservas(req, res) {
         }
 
         return res.status(200).json({
+            nombreCompleto: estudiante?.nombreCompleto || null,
             reservas,
             penalizacionActiva,
             totalPenalizaciones: penalizaciones.length
