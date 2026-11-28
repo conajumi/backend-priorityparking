@@ -3,6 +3,7 @@ const express = require('express');
 const multer = require('multer');
 const router = express.Router();
 const { verificarRol } = require('../middlewares/auth.middleware');
+const { otpBreaker, obtenerEstadoCircuito } = require('../middlewares/circuitBreaker');
 
 // Importar controladores
 const authController = require('../modules/auth/auth.controller');
@@ -22,6 +23,26 @@ const upload = multer({
  */
 router.post('/auth/solicitar-otp', authController.solicitarOtp);
 router.post('/auth/verificar-otp', authController.verificarOtp);
+
+/**
+ * ==========================================
+ * RESILIENCIA Y CIRCUIT BREAKER (MONITOREO)
+ * ==========================================
+ */
+router.get('/health/circuit', (req, res) => {
+    return res.status(200).json(obtenerEstadoCircuito());
+});
+
+router.post('/health/circuit-test', async (req, res) => {
+    const { correo = 'u22229389@utp.edu.pe', simularFallo = false } = req.body || {};
+    const resultado = await otpBreaker.fire({ correo, simularFallo });
+    const estado = obtenerEstadoCircuito().estado;
+
+    return res.status(resultado.fallback ? 503 : 200).json({
+        estadoCircuito: estado,
+        resultado
+    });
+});
 
 /**
  * =================================================================
