@@ -266,7 +266,7 @@ async function ejecutarReservaTransaccional(codigoAlumno, codigoOtpUsado, fechaR
         }
 
         let registroReserva;
-        if (reservaPrevia && ['CANCELADA', 'EXPIRADA'].includes(reservaPrevia.estadoReserva)) {
+        if (reservaPrevia) {
             registroReserva = await tx.reserva.update({
                 where: { idReserva: reservaPrevia.idReserva },
                 data: {
