@@ -141,10 +141,18 @@ async function obtenerAforo(req, res) {
             simularFallo
         });
 
+        if (respuestaAforo.fallback) {
+            return res.status(503).json(respuestaAforo);
+        }
+
         return res.status(200).json(respuestaAforo);
     } catch (error) {
         console.error('[Admin Controller Error - Aforo]:', error.message);
-        return res.status(500).json({ error: 'Error al obtener el estado del aforo.' });
+        return res.status(503).json({
+            fallback: true,
+            estadoCircuito: 'OPEN',
+            error: 'Servicio temporalmente no disponible por sobrecarga o fallo de conexión.'
+        });
     }
 }
 

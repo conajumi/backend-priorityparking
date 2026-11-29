@@ -1,5 +1,7 @@
 const CircuitBreaker = require('opossum');
 
+const LIMITE_USUARIOS_CONCURRENTES = 35; // Límite hallado en pruebas de estrés (50% de 70 plazas)
+let peticionesActivas = 0;
 let ultimoAforoCache = null;
 
 function guardarAforoEnCache(datosAforo) {
@@ -13,63 +15,48 @@ function guardarAforoEnCache(datosAforo) {
 
 async function ejecutarConsultaAforoProtegida({ consultarFn, simularFallo = false }) {
     if (simularFallo === true) {
-        throw new Error('Timeout/Caída simulada en la consulta de aforo hacia PostgreSQL');
+        throw new Error('Caída o sobrecarga simulada en el servicio de Aforo');
     }
 
-    const resultado = await consultarFn();
-    guardarAforoEnCache(resultado);
-    return resultado;
+    if (peticionesActivas >= LIMITE_USUARIOS_CONCURRENTES) {
+        throw new Error(`Límite de capacidad excedido (${LIMITE_USUARIOS_CONCURRENTES} usuarios concurrentes)`);
+    }
+
+    peticionesActivas++;
+    try {
+        const resultado = await consultarFn();
+        guardarAforoEnCache(resultado);
+        return resultado;
+    } finally {
+        peticionesActivas--;
+    }
 }
 
 const aforoBreaker = new CircuitBreaker(ejecutarConsultaAforoProtegida, {
-    timeout: 3000,
+    timeout: 3000,               // Si la BD tarda > 3s por sobrecarga, cuenta como fallo
     errorThresholdPercentage: 50,
-    volumeThreshold: 3,
-    resetTimeout: 10000
+    volumeThreshold: 3,          // Al 3er fallo/sobrecarga abre el circuito (OPEN)
+    resetTimeout: 10000,         // A los 10s pasa a HALF-OPEN para probar recuperación
+    capacity: LIMITE_USUARIOS_CONCURRENTES
 });
 
-aforoBreaker.fallback(() => {
-    const respaldo = ultimoAforoCache || {
-        fecha: new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' }),
-        mesAnio: new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' }).slice(0, 7),
-        capacidadMensual: 70,
-        bloqueadosHoy: 0,
-        motivoBloqueoHoy: null,
-        ocupadosActuales: 0,
-        reservasEsperadasHoy: 0,
-        disponiblesHoy: 70,
-        totalEstudiantesAptos: 0,
-        resumenPadronBd: {
-            totalProcesados: 0,
-            totalAptos: 0,
-            noAptosPorDeudaOEstado: 0,
-            distribucionPrioridad: {
-                altaQuintoSuperior: 0,
-                mediaTercioSuperior: 0,
-                estandar: 0
-            }
-        }
-    };
+aforoBreaker.fallback(() => ({
+    fallback: true,
+    estadoCircuito: 'OPEN',
+    limiteSoportado: LIMITE_USUARIOS_CONCURRENTES,
+    mensajeResiliencia: 'Servicio temporalmente sobrecargado o no disponible. Circuit Breaker ABIERTO.'
+}));
 
-    return {
-        ...respaldo,
-        fallback: true,
-        estadoCircuito: 'OPEN',
-        origenDatos: ultimoAforoCache ? 'CACHE_MEMORIA_RESPALDO' : 'VALORES_POR_DEFECTO',
-        mensajeResiliencia: 'Circuit Breaker ABIERTO: Mostrando último estado de aforo conocido por indisponibilidad temporal de base de datos.'
-    };
-});
-
-aforoBreaker.on('open', () => console.warn('🔴 [CIRCUIT BREAKER AFORO] Estado: OPEN'));
-aforoBreaker.on('halfOpen', () => console.info('🟡 [CIRCUIT BREAKER AFORO] Estado: HALF-OPEN'));
-aforoBreaker.on('close', () => console.info('🟢 [CIRCUIT BREAKER AFORO] Estado: CLOSED'));
+aforoBreaker.on('open', () => console.warn('🔴 [CIRCUIT BREAKER] Estado: OPEN (Límite/Fallo alcanzado)'));
+aforoBreaker.on('halfOpen', () => console.info('🟡 [CIRCUIT BREAKER] Estado: HALF-OPEN'));
+aforoBreaker.on('close', () => console.info('🟢 [CIRCUIT BREAKER] Estado: CLOSED'));
 
 function obtenerEstadoCircuito() {
     return {
-        servicio: 'Servicio-Consulta-Aforo',
+        servicio: 'Servicio-Aforo-PriorityParking',
+        limiteUsuariosConcurrentes: LIMITE_USUARIOS_CONCURRENTES,
+        peticionesEnCurso: peticionesActivas,
         estado: aforoBreaker.opened ? 'OPEN' : (aforoBreaker.halfOpen ? 'HALF-OPEN' : 'CLOSED'),
-        tieneCacheRespaldo: Boolean(ultimoAforoCache),
-        cacheActualizadoEn: ultimoAforoCache?.cacheActualizadoEn || null,
         estadisticas: {
             exitosas: aforoBreaker.stats.successes,
             fallidas: aforoBreaker.stats.failures,
@@ -79,4 +66,4 @@ function obtenerEstadoCircuito() {
     };
 }
 
-module.exports = { aforoBreaker, obtenerEstadoCircuito };
+module.exports = { aforoBreaker, obtenerEstadoCircuito, LIMITE_USUARIOS_CONCURRENTES };
