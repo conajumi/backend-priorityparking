@@ -3,7 +3,7 @@ const express = require('express');
 const multer = require('multer');
 const router = express.Router();
 const { verificarRol } = require('../middlewares/auth.middleware');
-const { otpBreaker, obtenerEstadoCircuito } = require('../middlewares/circuitBreaker');
+const { aforoBreaker, obtenerEstadoCircuito } = require('../middlewares/circuitBreaker');
 
 // Importar controladores
 const authController = require('../modules/auth/auth.controller');
@@ -34,8 +34,11 @@ router.get('/health/circuit', (req, res) => {
 });
 
 router.post('/health/circuit-test', async (req, res) => {
-    const { correo = 'u22229389@utp.edu.pe', simularFallo = false } = req.body || {};
-    const resultado = await otpBreaker.fire({ correo, simularFallo });
+    const { simularFallo = false } = req.body || {};
+    const resultado = await aforoBreaker.fire({
+        consultarFn: adminController.consultarAforoDesdeBd,
+        simularFallo
+    });
     const estado = obtenerEstadoCircuito().estado;
 
     return res.status(resultado.fallback ? 503 : 200).json({

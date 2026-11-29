@@ -3,6 +3,7 @@ const garitaService = require('./garita.service');
 const cargaCsvService = require('./carga-csv.service');
 const aforoService = require('./aforo.service');
 const { calcularPuntajePrioridad } = require('./prioridad.service');
+const { aforoBreaker } = require('../../middlewares/circuitBreaker');
 
 async function registrarGarita(req, res) {
     const { username, password, nombreCompleto } = req.body;
@@ -81,55 +82,66 @@ async function subirPadronAlumnos(req, res) {
     }
 }
 
-async function obtenerAforo(req, res) {
-    try {
-        const [estado, estudiantes] = await Promise.all([
-            aforoService.obtenerEstadoAforoHoy(),
-            prisma.estudianteHabilitado.findMany({
-                select: {
-                    estaAlDiaPagos: true,
-                    esAptoParking: true,
-                    perteneceMerito: true,
-                    promedioPonderado: true,
-                    porcentajeAsistencia: true
-                }
-            })
-        ]);
-
-        let totalAptos = 0;
-        let altaQuintoSuperior = 0;
-        let mediaTercioSuperior = 0;
-        let estandar = 0;
-
-        for (const est of estudiantes) {
-            const apto = Boolean(est.esAptoParking ?? est.estaAlDiaPagos);
-            if (!apto) continue;
-            totalAptos++;
-
-            const { nivelPrioridad } = calcularPuntajePrioridad({
-                perteneceMerito: est.perteneceMerito,
-                promedioPonderado: est.promedioPonderado,
-                porcentajeAsistencia: est.porcentajeAsistencia
-            });
-
-            if (nivelPrioridad === 'ALTA') altaQuintoSuperior++;
-            else if (nivelPrioridad === 'MEDIA') mediaTercioSuperior++;
-            else estandar++;
-        }
-
-        return res.status(200).json({
-            ...estado,
-            resumenPadronBd: {
-                totalProcesados: estudiantes.length,
-                totalAptos,
-                noAptosPorDeudaOEstado: estudiantes.length - totalAptos,
-                distribucionPrioridad: {
-                    altaQuintoSuperior,
-                    mediaTercioSuperior,
-                    estandar
-                }
+async function consultarAforoDesdeBd() {
+    const [estado, estudiantes] = await Promise.all([
+        aforoService.obtenerEstadoAforoHoy(),
+        prisma.estudianteHabilitado.findMany({
+            select: {
+                estaAlDiaPagos: true,
+                esAptoParking: true,
+                perteneceMerito: true,
+                promedioPonderado: true,
+                porcentajeAsistencia: true
             }
+        })
+    ]);
+
+    let totalAptos = 0;
+    let altaQuintoSuperior = 0;
+    let mediaTercioSuperior = 0;
+    let estandar = 0;
+
+    for (const est of estudiantes) {
+        const apto = Boolean(est.esAptoParking ?? est.estaAlDiaPagos);
+        if (!apto) continue;
+        totalAptos++;
+
+        const { nivelPrioridad } = calcularPuntajePrioridad({
+            perteneceMerito: est.perteneceMerito,
+            promedioPonderado: est.promedioPonderado,
+            porcentajeAsistencia: est.porcentajeAsistencia
         });
+
+        if (nivelPrioridad === 'ALTA') altaQuintoSuperior++;
+        else if (nivelPrioridad === 'MEDIA') mediaTercioSuperior++;
+        else estandar++;
+    }
+
+    return {
+        ...estado,
+        resumenPadronBd: {
+            totalProcesados: estudiantes.length,
+            totalAptos,
+            noAptosPorDeudaOEstado: estudiantes.length - totalAptos,
+            distribucionPrioridad: {
+                altaQuintoSuperior,
+                mediaTercioSuperior,
+                estandar
+            }
+        }
+    };
+}
+
+async function obtenerAforo(req, res) {
+    const simularFallo = req.query.simularFallo === 'true';
+
+    try {
+        const respuestaAforo = await aforoBreaker.fire({
+            consultarFn: consultarAforoDesdeBd,
+            simularFallo
+        });
+
+        return res.status(200).json(respuestaAforo);
     } catch (error) {
         console.error('[Admin Controller Error - Aforo]:', error.message);
         return res.status(500).json({ error: 'Error al obtener el estado del aforo.' });
@@ -190,5 +202,6 @@ module.exports = {
     subirPadronAlumnos,
     obtenerAforo,
     configurarAforoMensual,
-    registrarBloqueoGarita
+    registrarBloqueoGarita,
+    consultarAforoDesdeBd
 };
