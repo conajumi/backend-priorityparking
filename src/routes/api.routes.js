@@ -4,11 +4,15 @@ const multer = require('multer');
 const router = express.Router();
 const { verificarRol } = require('../middlewares/auth.middleware');
 const { aforoBreaker, obtenerEstadoCircuito } = require('../middlewares/circuitBreaker');
+const { apiRateLimiter, otpRateLimiter } = require('../middlewares/rateLimiter');
 
 // Importar controladores
 const authController = require('../modules/auth/auth.controller');
 const reservasController = require('../modules/reservas/reservas.controller');
 const adminController = require('../modules/admin/admin.controller');
+
+// Aplicar Rate Limiter general a toda la API
+router.use(apiRateLimiter);
 
 // Configuración en memoria para recepción de archivos CSV (límite 2 MB)
 const upload = multer({
@@ -21,7 +25,7 @@ const upload = multer({
  * RUTAS PÚBLICAS: AUTENTICACIÓN
  * ==========================================
  */
-router.post('/auth/solicitar-otp', authController.solicitarOtp);
+router.post('/auth/solicitar-otp', otpRateLimiter, authController.solicitarOtp);
 router.post('/auth/verificar-otp', authController.verificarOtp);
 
 /**

@@ -5,6 +5,9 @@ const apiRoutes = require('./routes/api.routes');
 
 const app = express();
 
+// Necesario para leer la IP real detrás del proxy de Railway en express-rate-limit
+app.set('trust proxy', 1);
+
 // Evita respuestas 304 para devolver siempre 200 OK
 app.set('etag', false);
 
